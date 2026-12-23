@@ -1,0 +1,19 @@
+---
+- name: Configure local cluster users
+  hosts: cluster
+  become: true
+  tasks:
+    - name: Ensure the Docker group exists
+      ansible.builtin.group:
+        name: docker
+        state: present
+
+    - name: Create project accounts with Docker group membership
+      ansible.builtin.user:
+        name: "{{ item }}"
+        groups: docker
+        append: true
+        shell: /bin/bash
+        create_home: true
+        state: present
+      loop: "{{ cluster_users }}"

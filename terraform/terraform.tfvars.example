@@ -1,0 +1,7 @@
+cloud_id          = "YOUR_CLOUD_ID"
+folder_id         = "YOUR_FOLDER_ID"
+image_id          = "UBUNTU_2404_LTS_IMAGE_ID"
+control_plane_zone = "ru-central1-a"
+worker_zone = "ru-central1-d"
+operator_cidr     = "192.0.2.1/32"
+public_key_path   = "~/.ssh/itmo_iac.pub"

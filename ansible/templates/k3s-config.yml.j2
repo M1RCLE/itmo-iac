@@ -1,0 +1,14 @@
+docker: true
+node-name: "{{ inventory_hostname }}"
+node-ip: "{{ private_ip }}"
+{% if k3s_role == 'server' %}
+advertise-address: "{{ private_ip }}"
+tls-san:
+  - "{{ private_ip }}"
+disable:
+  - traefik
+  - servicelb
+{% else %}
+server: "{{ api_url }}"
+token: "{{ hostvars[server_host].agent_token.content | b64decode | trim }}"
+{% endif %}

@@ -1,0 +1,175 @@
+---
+- name: Prepare Ubuntu hosts
+  hosts: cluster
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Wait for the cloud SSH service
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+    - name: Wait for image initialization
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+    - name: Upgrade Ubuntu packages
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        upgrade: dist
+        lock_timeout: 300
+    - name: Install Docker and networking utilities
+      ansible.builtin.apt:
+        name: [docker.io, ca-certificates, curl, iptables]
+        state: present
+        lock_timeout: 300
+    - name: Enable the Docker service
+      ansible.builtin.systemd_service:
+        name: docker
+        enabled: true
+        state: started
+    - name: Load the bridge networking module
+      ansible.builtin.command: modprobe br_netfilter
+      changed_when: false
+    - name: Load bridge networking on boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/itmo-k3s.conf
+        content: "br_netfilter\n"
+        mode: '0644'
+    - name: Persist Kubernetes forwarding settings
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-itmo-k3s.conf
+        content: |
+          net.ipv4.ip_forward = 1
+          net.bridge.bridge-nf-call-iptables = 1
+        mode: '0644'
+    - name: Apply forwarding settings
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-itmo-k3s.conf
+      changed_when: false
+    - name: Install the pinned K3s amd64 binary
+      ansible.builtin.get_url:
+        url: "{{ k3s_release_url }}/k3s"
+        checksum: "sha256:{{ k3s_release_url }}/sha256sum-amd64.txt"
+        dest: /usr/local/bin/k3s
+        mode: '0755'
+      register: k3s_binary
+    - name: Create the K3s configuration directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: '0700'
+    - name: Install the kubectl entry point for project users
+      ansible.builtin.copy:
+        dest: /usr/local/bin/kubectl
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
+          exec /usr/local/bin/k3s kubectl "$@"
+
+- import_playbook: users.yml
+
+- name: Start the control plane
+  hosts: control_plane
+  become: true
+  any_errors_fatal: true
+  vars:
+    k3s_role: server
+  tasks:
+    - ansible.builtin.import_tasks: k3s-service.yml
+    - name: Wait for the Kubernetes API
+      ansible.builtin.command: k3s kubectl get --raw=/readyz
+      changed_when: false
+      register: api_ready
+      retries: 60
+      delay: 5
+      until: api_ready.rc == 0
+    - name: Read the worker registration token
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/agent-token
+      register: agent_token
+      no_log: true
+
+- name: Join the worker
+  hosts: workers
+  become: true
+  any_errors_fatal: true
+  vars:
+    k3s_role: agent
+  tasks:
+    - ansible.builtin.import_tasks: k3s-service.yml
+
+- name: Build the application on each Docker node
+  hosts: cluster
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Copy the build context
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../app/"
+        dest: /opt/infra-demo/
+        mode: preserve
+    - name: Check for the content-tagged image
+      ansible.builtin.command: "docker image ls -q {{ app_image }}"
+      register: existing_image
+      changed_when: false
+    - name: Build the same image tag on all schedulable nodes
+      ansible.builtin.command: "docker build -q -t {{ app_image }} /opt/infra-demo"
+      when: not existing_image.stdout
+
+- name: Deploy the application and grant namespace access
+  hosts: control_plane
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Wait for both registered nodes
+      ansible.builtin.command: "k3s kubectl wait --for=condition=Ready node/{{ item }} --timeout=30s"
+      loop: "{{ groups['cluster'] }}"
+      register: ready_node
+      until: ready_node.rc == 0
+      retries: 12
+      delay: 5
+      changed_when: false
+    - name: Apply resources in dependency order
+      ansible.builtin.command: k3s kubectl apply -f -
+      args:
+        stdin: "{{ lookup('template', item) }}"
+      loop:
+        - "{{ playbook_dir }}/../k8s/application.yml.j2"
+        - access.yml.j2
+      register: resources
+      changed_when: "'created' in resources.stdout or 'configured' in resources.stdout"
+    - name: Wait for healthy replicas
+      ansible.builtin.command: k3s kubectl -n exam rollout status deployment/infra-demo --timeout=180s
+      changed_when: false
+    - name: Read namespace credentials issued by Kubernetes
+      ansible.builtin.command: "k3s kubectl -n exam get secret login-{{ item }} -o json"
+      loop: "{{ cluster_users }}"
+      register: user_secrets
+      until: "'token' in ((user_secrets.stdout | from_json).data | default({}))"
+      retries: 12
+      delay: 5
+      changed_when: false
+      no_log: true
+
+- name: Install personal Kubernetes configuration on every node
+  hosts: cluster
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Create a private kubeconfig directory
+      ansible.builtin.file:
+        path: "/home/{{ item }}/.kube"
+        owner: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: "{{ cluster_users }}"
+    - name: Write the named user's kubeconfig
+      ansible.builtin.template:
+        src: kubeconfig.yml.j2
+        dest: "/home/{{ item.item }}/.kube/config"
+        owner: "{{ item.item }}"
+        mode: '0600'
+      loop: "{{ hostvars[server_host].user_secrets.results }}"
+      no_log: true
+
+- import_playbook: verify.yml

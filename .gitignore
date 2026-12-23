@@ -1,0 +1,15 @@
+.DS_Store
+/itmo_repo_1/
+/materials/
+/delivery/
+/.github/modernize/
+**/.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+*.auto.tfvars.json
+/.local/
+.env
+*.pem
+__pycache__/
+crash*.log

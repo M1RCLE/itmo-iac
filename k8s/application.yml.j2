@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: exam
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: infra-demo
+  namespace: exam
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: infra-demo
+  template:
+    metadata:
+      labels:
+        app: infra-demo
+    spec:
+      containers:
+        - name: app
+          image: "{{ app_image }}"
+          imagePullPolicy: Never
+          env:
+            - name: PROJECT_VERSION
+              value: "{{ project_version }}"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 20m
+              memory: 24Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: infra-demo
+  namespace: exam
+spec:
+  selector:
+    app: infra-demo
+  ports:
+    - port: 80
+      targetPort: http

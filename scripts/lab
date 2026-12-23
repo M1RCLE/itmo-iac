@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+action=${1:-help}
+version=${2:-}
+if [[ $# != 2 || ! "$version" =~ ^v[12]$ ]]; then
+  echo 'Usage: scripts/lab {plan|apply|configure|verify|destroy-plan|destroy} {v1|v2}' >&2
+  exit 2
+fi
+umask 077
+mkdir -p .local
+profile="../profiles/$version.tfvars.json"
+export TF_CLI_CONFIG_FILE="${TF_CLI_CONFIG_FILE:-$PWD/terraform/cli.tfrc}"
+export ANSIBLE_PRIVATE_KEY_FILE="${ANSIBLE_PRIVATE_KEY_FILE:-$HOME/.ssh/itmo_iac}"
+tf() {
+  local token
+  case "$1" in
+    plan|apply)
+      token=${YC_TOKEN:-}
+      if [[ -z "$token" ]]; then
+        token=$(yc iam create-token) || return 1
+      fi
+      YC_TOKEN="$token" terraform -chdir=terraform "$@"
+      ;;
+    *) terraform -chdir=terraform "$@" ;;
+  esac
+}
+inventory() {
+  local deployed
+  deployed=$(tf output -json inventory)
+  python3 -c 'import json,sys
+inv=json.load(sys.stdin)
+if inv["all"]["children"]["cluster"]["vars"]["project_version"] != sys.argv[1]:
+    sys.exit("The applied Terraform revision differs from the requested one.")
+print(json.dumps(inv, indent=2))' "$version" <<< "$deployed" > .local/inventory.new
+  mv .local/inventory.new .local/inventory.yml
+}
+case "$action" in
+  plan)
+    tf init
+    tf validate
+    tf plan -var-file="$profile" -out="../.local/$version.tfplan"
+    ;;
+  apply)
+    tf apply "../.local/$version.tfplan"
+    inventory
+    ;;
+  configure|verify)
+    inventory
+    if [[ -s .local/known_hosts ]]; then
+      export ANSIBLE_SSH_COMMON_ARGS="${ANSIBLE_SSH_COMMON_ARGS:-} -o UserKnownHostsFile=\"$PWD/.local/known_hosts\" -o StrictHostKeyChecking=yes"
+    fi
+    playbook=site
+    [[ "$action" == verify ]] && playbook=verify
+    ansible-playbook -i .local/inventory.yml "ansible/$playbook.yml" |
+      tee ".local/$version-$action.log"
+    ;;
+  destroy-plan)
+    tf plan -destroy -var-file="$profile" -out="../.local/destroy-$version.tfplan"
+    ;;
+  destroy)
+    tf apply "../.local/destroy-$version.tfplan"
+    ;;
+  *) echo "Unknown action: $action" >&2; exit 2 ;;
+esac

@@ -1,0 +1,67 @@
+---
+- name: Verify the VM shape and the access of each local account
+  hosts: cluster
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Check CPU count and guest-visible RAM (allow kernel reservation)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.processor_vcpus | int == expected_cpus | int
+          - ansible_facts.memtotal_mb | int > (expected_ram_mb | int * 0.85)
+          - ansible_facts.memtotal_mb | int <= expected_ram_mb | int
+        success_msg: "{{ inventory_hostname }} has {{ ansible_facts.processor_vcpus }} vCPUs and {{ ansible_facts.memtotal_mb }} MiB visible RAM"
+    - name: Check Docker from an unprivileged session
+      ansible.builtin.command: "runuser -u {{ item }} -- docker ps"
+      loop: "{{ cluster_users }}"
+      changed_when: false
+    - name: Check project pods from an unprivileged session
+      ansible.builtin.command: "runuser -u {{ item }} -- /usr/local/bin/kubectl get pods -n exam"
+      loop: "{{ cluster_users }}"
+      changed_when: false
+
+- name: Verify the cluster and the service response
+  hosts: control_plane
+  become: true
+  tasks:
+    - name: Wait for the intended nodes
+      ansible.builtin.command: "k3s kubectl wait --for=condition=Ready node/{{ item }} --timeout=120s"
+      loop: "{{ groups['cluster'] }}"
+      changed_when: false
+    - name: Check that the kubelet on each node uses Docker
+      ansible.builtin.command: "k3s kubectl get node {{ item }} -o jsonpath={.status.nodeInfo.containerRuntimeVersion}"
+      loop: "{{ groups['cluster'] }}"
+      register: runtime
+      failed_when: runtime.rc != 0 or not runtime.stdout.startswith('docker://')
+      changed_when: false
+    - name: Show registered nodes
+      ansible.builtin.command: k3s kubectl get nodes -o wide
+      register: nodes
+      changed_when: false
+    - name: Show evidence for the report
+      ansible.builtin.debug:
+        var: nodes.stdout_lines
+    - name: Wait for the application rollout
+      ansible.builtin.command: k3s kubectl -n exam rollout status deployment/infra-demo --timeout=180s
+      changed_when: false
+    - name: Find the Service address
+      ansible.builtin.command: k3s kubectl -n exam get service infra-demo -o jsonpath={.spec.clusterIP}
+      register: service_ip
+      changed_when: false
+    - name: Check the application version through the Service
+      ansible.builtin.uri:
+        url: "http://{{ service_ip.stdout }}/"
+        use_proxy: false
+      register: http_result
+      retries: 12
+      delay: 5
+      until: http_result.status == 200 and http_result.json.version | default('') == project_version
+    - name: Check the health endpoint through the Service
+      ansible.builtin.uri:
+        url: "http://{{ service_ip.stdout }}/health"
+        use_proxy: false
+      register: health
+      failed_when: health.status != 200 or health.json.status | default('') != 'ok'
+    - name: Record the application response
+      ansible.builtin.debug:
+        var: http_result.json

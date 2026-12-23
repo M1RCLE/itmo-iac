@@ -1,0 +1,21 @@
+all:
+  children:
+    cluster:
+      vars:
+        project_version: v1
+        cluster_users: [developer, admin]
+      children:
+        control_plane:
+          hosts:
+            cp1:
+              expected_cpus: 2
+              expected_ram_mb: 4096
+              ansible_host: 192.0.2.10
+              private_ip: 10.77.0.10
+        workers:
+          hosts:
+            worker1:
+              expected_cpus: 2
+              expected_ram_mb: 4096
+              ansible_host: 192.0.2.11
+              private_ip: 10.77.0.11

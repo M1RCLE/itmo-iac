@@ -1,0 +1,21 @@
+---
+- name: Render and check deployment templates locally
+  hosts: control_plane
+  gather_facts: false
+  connection: local
+  vars:
+    k3s_role: server
+    app_docs: "{{ lookup('template', playbook_dir + '/../k8s/application.yml.j2') | from_yaml_all | list }}"
+    access_docs: "{{ lookup('template', 'access.yml.j2') | from_yaml_all | list }}"
+  tasks:
+    - name: Validate labels, image, version, service ports and per-user bindings
+      ansible.builtin.assert:
+        that:
+          - app_docs | map(attribute='kind') | list == ['Namespace', 'Deployment', 'Service']
+          - app_docs[1].spec.selector.matchLabels == app_docs[1].spec.template.metadata.labels
+          - app_docs[2].spec.selector == app_docs[1].spec.template.metadata.labels
+          - app_docs[2].spec.ports[0].targetPort == app_docs[1].spec.template.spec.containers[0].ports[0].name
+          - app_docs[1].spec.template.spec.containers[0].image == app_image
+          - app_docs[1].spec.template.spec.containers[0].env[0].value == project_version
+          - access_docs | length == 3 * cluster_users | length
+          - (lookup('template', 'k3s-config.yml.j2') | from_yaml)['docker']

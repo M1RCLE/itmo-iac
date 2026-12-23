@@ -1,0 +1,31 @@
+{% for user in cluster_users %}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: login-{{ user }}
+  namespace: exam
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: login-{{ user }}
+  namespace: exam
+  annotations:
+    kubernetes.io/service-account.name: login-{{ user }}
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: login-{{ user }}
+  namespace: exam
+subjects:
+  - kind: ServiceAccount
+    name: login-{{ user }}
+    namespace: exam
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ 'admin' if user == 'admin' else 'view' }}
+{% endfor %}
