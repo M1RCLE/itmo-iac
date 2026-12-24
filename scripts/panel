@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Open a local dashboard tunnel and reconcile the operator's single SSH /32."""
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import time
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+CONF = ROOT / "terraform/terraform.tfvars"
+KNOWN = ROOT / ".local/known_hosts"
+SOURCES = ("https://ifconfig.me/ip", "https://checkip.amazonaws.com",
+           "https://icanhazip.com", "https://api.ipify.org")
+CIDR = re.compile(r'(?m)^operator_cidr[ \t]*=[ \t]*"[^"]+"')
+
+
+def public_ip(value):
+    ip = ipaddress.IPv4Address(value.strip())
+    if not ip.is_global or ip.is_multicast:
+        raise ValueError("Ожидался публичный IPv4")
+    return str(ip)
+
+
+def discover(url):
+    try:
+        raw = sp.check_output(["curl", "-4fsS", "--max-time", "5", url],
+                              stderr=sp.DEVNULL, text=True)
+        return public_ip(raw)
+    except (sp.CalledProcessError, ValueError):
+        return None
+
+
+def candidates():
+    with ThreadPoolExecutor(len(SOURCES)) as pool:
+        votes = Counter(filter(None, pool.map(discover, SOURCES)))
+    return [ip for ip, count in votes.most_common() if count >= 2]
+
+
+def yc(*args):
+    return json.loads(sp.check_output(["yc", *args, "--format", "json"], text=True))
+
+
+def ssh_rule(group):
+    rules = [r for r in group["rules"] if r["direction"] == "INGRESS"
+             and r.get("protocol_name") == "TCP"
+             and all(str(r.get("ports", {}).get(k)) == "22" for k in ("from_port", "to_port"))]
+    if len(rules) != 1:
+        raise RuntimeError("Ожидалось одно правило входящего TCP/22")
+    r = rules[0]
+    cidrs = r.get("cidr_blocks", {}).get("v4_cidr_blocks", [])
+    if len(cidrs) != 1 or not cidrs[0].endswith("/32"):
+        raise RuntimeError("Правило TCP/22 не соответствует формату /32")
+    return r["id"], public_ip(cidrs[0][:-3])
+
+
+def replace(group_id, old, new):
+    rid, current = ssh_rule(yc("vpc", "security-group", "get", group_id))
+    if current != old:
+        raise RuntimeError("Правило изменилось в другой сессии. Проверьте его вручную.")
+    sp.run(["yc", "vpc", "security-group", "update-rules", group_id,
+            "--delete-rule-id", rid, "--add-rule",
+            f"direction=ingress,protocol=tcp,port=22,v4-cidrs={new}/32"],
+           stdout=sp.DEVNULL, check=True)
+
+
+def sync_file(ip):
+    original = CONF.read_text()
+    updated, count = CIDR.subn(f'operator_cidr      = "{ip}/32"', original)
+    if count != 1:
+        raise RuntimeError("Проверьте operator_cidr в terraform.tfvars")
+    if updated != original:
+        with tempfile.NamedTemporaryFile(mode="w", dir=CONF.parent, delete=False) as tmp:
+            tmp.write(updated)
+        os.replace(tmp.name, CONF)
+
+
+def settings():
+    text = CONF.read_text()
+    folder = re.search(r'(?m)^folder_id\s*=\s*"([^"]+)"', text)
+    if not folder or len(CIDR.findall(text)) != 1:
+        raise RuntimeError("Проверьте folder_id и operator_cidr в terraform.tfvars")
+    group = yc("vpc", "security-group", "get", "itmo-iac-nodes")
+    vm = yc("compute", "instance", "get", "itmo-iac-cp1")
+    net = vm["network_interfaces"][0]
+    if (group["folder_id"] != folder[1] or vm["folder_id"] != folder[1]
+            or group["id"] not in net["security_group_ids"]):
+        raise RuntimeError("Каталог или группа безопасности не совпадает с проектом")
+    if vm["status"] != "RUNNING":
+        raise RuntimeError("cp1 не запущен")
+    host = public_ip(net["primary_v4_address"]["one_to_one_nat"]["address"])
+    keys = KNOWN if KNOWN.exists() else Path.home() / ".ssh/known_hosts"
+    if sp.run(["ssh-keygen", "-F", host, "-f", str(keys)], stdout=sp.DEVNULL).returncode:
+        raise RuntimeError(f"Сначала сверьте SSH-ключ cp1 ({host}) с консолью ВМ")
+    return host, keys, group["id"], ssh_rule(group)[1]
+
+
+class NoRoute(RuntimeError):
+    pass
+
+
+def authorize(group, current, connect):
+    print(f"Проверяю текущее правило SSH {current}/32…")
+    if connect(current):
+        sync_file(current)
+        return
+    ips = candidates()
+    if not ips:
+        raise NoRoute("Два независимых сервиса не подтвердили один IPv4. Правило сохранено.")
+    for ip in ips:
+        if ip == current:
+            continue
+        print(f"Проверяю SSH с {ip}/32…")
+        replace(group, current, ip)
+        verified = False
+        try:
+            for delay in (4, 6):
+                time.sleep(delay)
+                if connect(ip):
+                    sync_file(ip)
+                    verified = True
+                    return
+        finally:
+            if not verified:
+                replace(group, ip, current)
+                print(f"Восстановлено правило {current}/32.")
+    raise NoRoute("Нет доступа к cp1 по TCP/22. Проверьте маршрут VPN или выберите другой сервер VPN.")
+
+
+def session(directory, args):
+    host, keys, group, current = settings()
+    if args.check:
+        print(f"cp1: {host}, SSH: {current}/32, подтверждённые IPv4: {candidates()}")
+        return False
+    sock = str(Path(directory) / "ssh")
+    target = "ubuntu@" + host
+    ssh = ["ssh", "-S", sock, "-o", "BatchMode=yes", "-o", "ConnectTimeout=7",
+           "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={keys}",
+           "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
+           "-i", str(Path.home() / ".ssh/itmo_iac")]
+    control = ["ssh", "-S", sock, "-O"]
+    master = None
+
+    def stop():
+        if master and master.poll() is None:
+            master.terminate()
+            master.wait()
+
+    def connect(ip):
+        nonlocal master
+        master = sp.Popen(ssh + ["-M", "-N", target])
+        for _ in range(100):
+            if master.poll() is not None:
+                if Path(sock).exists():
+                    Path(sock).unlink()
+                return False
+            if Path(sock).exists():
+                remote = sp.check_output(ssh + [target, 'echo "${SSH_CONNECTION%% *}"'],
+                                         text=True, timeout=12)
+                if public_ip(remote) != ip:
+                    raise RuntimeError("Адрес SSH-сессии не совпал с правилом")
+                return True
+            time.sleep(.1)
+        stop()
+        return False
+
+    try:
+        if args.wait:
+            args.host = host
+            args.initial = network(host)
+        authorize(group, current, connect)
+        svc = sp.check_output(ssh + [target, 'sudo k3s kubectl -n exam get svc infra-demo -o jsonpath="{.spec.clusterIP}"'],
+                              timeout=20, text=True)
+        dest = ipaddress.IPv4Address(svc.strip())
+        sp.run(control + ["forward", "-L", f"127.0.0.1:8080:{dest}:80", target], check=True)
+        url = "http://127.0.0.1:8080/"
+        local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with local.open(url + "api/info", timeout=10) as response:
+            data = json.load(response)
+        if data.get("service") != "infra-demo":
+            raise RuntimeError("Получен ответ другого сервиса")
+        print(f"Панель {data['version']}: {url} · Ctrl+C для выхода")
+        if not args.no_open and sys.platform == "darwin":
+            sp.run(["open", url], check=False)
+            args.no_open = True
+        master.wait()
+        return True
+    finally:
+        stop()
+
+
+def network(vm_ip):
+    # A VPN can change the route to cp1 without changing the address seen by HTTP.
+    route = ""
+    if sys.platform == "darwin":
+        route = sp.run(["/sbin/route", "-n", "get", vm_ip], capture_output=True, text=True).stdout
+        route = tuple(line.strip() for line in route.splitlines() if "interface:" in line or "gateway:" in line)
+    return route, sorted(candidates())
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="только показать адреса")
+    parser.add_argument("--wait", action="store_true", help="ждать смены сети при недоступности SSH")
+    parser.add_argument("--no-open", action="store_true", help="не открывать браузер")
+    args = parser.parse_args()
+    os.environ["PATH"] = str(Path.home() / "yandex-cloud/bin") + ":" + os.environ["PATH"]
+    if not args.check and sp.run(["ssh-add", "-T", str(Path.home() / ".ssh/itmo_iac.pub")]).returncode:
+        sys.exit("Добавьте ключ: ssh-add ~/.ssh/itmo_iac")
+    while True:
+        with tempfile.TemporaryDirectory(prefix="itmo-", dir="/tmp") as directory:
+            try:
+                if not session(directory, args):
+                    return
+            except NoRoute as error:
+                if not args.wait or args.check:
+                    raise
+                print(error)
+                print("Жду смены внешнего адреса или маршрута. Ctrl+C для выхода.")
+                while True:
+                    time.sleep(10)
+                    if network(args.host) != args.initial:
+                        break
+                continue
+        print("SSH-соединение прервано. Повторная проверка через 4 секунды…")
+        time.sleep(4)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (RuntimeError, ValueError, OSError, KeyError, sp.SubprocessError) as error:
+        sys.exit(f"Панель: {error}")
