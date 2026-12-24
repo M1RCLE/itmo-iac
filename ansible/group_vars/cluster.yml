@@ -1,5 +1,5 @@
 k3s_version: v1.35.11+k3s1
 k3s_release_url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version }}"
-app_image: "infra-demo:{{ project_version }}-{{ (lookup('file', playbook_dir + '/../app/server.py') + lookup('file', playbook_dir + '/../app/Dockerfile')) | hash('sha256') | truncate(12, true, '') }}"
+app_image: "infra-demo:{{ project_version }}-{{ (lookup('file', playbook_dir + '/../app/server.py') + lookup('file', playbook_dir + '/../app/index.html') + lookup('file', playbook_dir + '/../app/Dockerfile')) | hash('sha256') | truncate(12, true, '') }}"
 server_host: "{{ groups['control_plane'] | first }}"
 api_url: "https://{{ hostvars[server_host].private_ip }}:6443"

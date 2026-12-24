@@ -17,5 +17,7 @@
           - app_docs[2].spec.ports[0].targetPort == app_docs[1].spec.template.spec.containers[0].ports[0].name
           - app_docs[1].spec.template.spec.containers[0].image == app_image
           - app_docs[1].spec.template.spec.containers[0].env[0].value == project_version
+          - app_docs[1].spec.template.spec.containers[0].env[1].valueFrom.fieldRef.fieldPath == 'metadata.name'
+          - app_docs[1].spec.template.spec.containers[0].env[2].valueFrom.fieldRef.fieldPath == 'spec.nodeName'
           - access_docs | length == 3 * cluster_users | length
           - (lookup('template', 'k3s-config.yml.j2') | from_yaml)['docker']

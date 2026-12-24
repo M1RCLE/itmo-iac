@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Infra Demo · Маршрут запроса</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172842;--muted:#586d85;--line:#dce4ec;--a:#165de0;--b:#008671;--blue:#468fff;--mint:#44dbc0}
+body{margin:0;background:#f3f6fa;color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+main,header>div{max-width:1220px;margin:auto;padding:0 32px}
+header{background:white;border-bottom:1px solid var(--line)}
+header>div,.row,.brand,.controls,.title,.legend{display:flex;align-items:center;gap:12px}
+header>div,.row,.title{justify-content:space-between}
+header>div{height:74px}
+.brand{font-size:21px;font-weight:750;letter-spacing:-.7px}
+.brand small{border-left:1px solid var(--line);padding-left:16px;margin-left:4px;font-weight:500;letter-spacing:0}
+small,p,.muted{color:var(--muted);font-size:14px}
+p,h1,h2{margin:0}
+.title{margin:34px 0 24px}
+h1{font-size:clamp(28px,3vw,38px);letter-spacing:-1.3px;line-height:1.2;margin-bottom:8px}
+h2{font-size:19px;letter-spacing:-.4px}
+button{color:inherit;background:white;border:1px solid #d4dfeb;cursor:pointer;font:inherit;font-weight:600;border-radius:10px;padding:11px 16px;transition:.15s}
+button:hover{border-color:var(--a);color:var(--a)}
+button:disabled{opacity:.55;cursor:wait}
+.primary,.tabs [aria-pressed=true]{background:var(--a);color:white;border-color:var(--a)}
+.primary:hover{background:#124ec0}
+.tabs{background:#e3eaf3;border-radius:10px;padding:4px;display:flex}
+.tabs button{font:600 14px monospace;border:0;background:transparent;padding:7px 17px;border-radius:7px}
+.pill{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;border-radius:7px;padding:6px 10px;background:#fff2d6;color:#81510b}
+.pill.live{background:#e1f6ef;color:#076851}
+.dot,.pill:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor}
+.grid{display:grid;grid-template-columns:1fr 330px;gap:20px}
+section,aside{min-width:0;border-radius:18px;border:1px solid var(--line);background:white;overflow:hidden;box-shadow:0 3px 6px #30456805}
+.panel{padding:21px 24px}
+.map{position:relative;height:310px;background:radial-gradient(#d6e0ed .9px,transparent 1px) 0 0/15px 15px,#f9fbfe;border-block:1px solid var(--line)}
+.map>svg{width:100%;height:100%;position:absolute}
+.track{fill:none;stroke:#9cb1ce;stroke-width:2;stroke-dasharray:5 5;vector-effect:non-scaling-stroke}
+.card,.service{position:absolute;background:white;border:1px solid #ccdaeb;box-shadow:0 4px 10px #2247780d;border-radius:14px;transform:translateY(-50%)}
+.service{left:5%;top:50%;width:30%;text-align:center;padding:20px 4px}
+.service svg{display:block;margin:0 auto 9px}
+strong{font-size:18px;letter-spacing:-.4px}
+code,.mono{font:13px/1.5 ui-monospace,Menlo,Consolas,monospace}
+.service code,.card code{display:block;color:var(--muted);margin-top:5px}
+.card{left:52%;width:43%;top:26%;padding:13px 16px;--h:var(--a)}
+.card.b{top:74%;--h:var(--b)}
+.card.active{border-color:var(--h);box-shadow:0 0 0 3px color-mix(in srgb,var(--h) 11%,white)}
+.card strong{color:var(--h);overflow-wrap:anywhere}
+.card code{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card small{display:block;font-size:13px;margin-top:5px}
+.card .dot{color:var(--h);margin-right:8px}
+.card.off{filter:grayscale(1);opacity:.65}
+.foot{padding:15px 24px;font-size:13px;color:var(--muted)}
+.foot button,.link{font-size:13px;padding:6px 10px}
+aside{background:#112643;color:white;border:0;display:flex;flex-direction:column}
+aside small,aside p{color:#bbcadc}
+aside h2{margin-bottom:20px}
+.big{font-size:50px;letter-spacing:-2px;line-height:1.15;font-weight:650;margin-right:10px}
+.bar{margin:18px 0 16px;height:12px;display:flex;border-radius:6px;overflow:hidden;background:#314864}
+.bar span{transition:width .25s}
+.legend{font-size:14px;margin:10px 0;gap:9px}
+.legend b{margin-left:auto}
+.legend .dot{background:var(--blue)}
+.legend+.legend .dot{background:var(--mint)}
+aside .metrics{border-top:1px solid #324760;margin-top:auto;padding-top:12px}
+.metrics .row{margin:7px 0;font-size:14px}
+.log{margin:20px 0 32px}
+.scroll{overflow:auto}
+table{width:100%;text-align:left;border-collapse:collapse;white-space:nowrap;font-size:14px}
+td,th{padding:12px 24px;border-top:1px solid #e6ecf3}
+th{background:#f8fafc;color:var(--muted);font-weight:500;font-size:13px}
+td:first-child{color:var(--muted)}
+td:last-child{font-weight:600;color:#08765d}
+td.error{color:#ba3838}
+[hidden]{display:none!important}
+@media(max-width:980px){.grid{grid-template-columns:1fr}.title{align-items:flex-start;flex-direction:column}aside .metrics{margin-top:16px}}
+@media(max-width:620px){
+main,header>div{padding:0 14px}.brand small{display:none}.brand{font-size:17px}
+header>div{height:64px}.panel,.foot{padding:15px}.title{margin:22px 0 16px}
+.controls{flex-wrap:wrap;gap:7px}.controls button{font-size:13px;padding:10px}
+.map{height:335px}.card{width:51%;left:46%;padding:12px 9px}.card code,.service code,.card small{font-size:11px}
+.service{left:3%;width:33%}strong{font-size:15px}.foot{flex-wrap:wrap}td,th{padding:10px 14px}
+}
+</style>
+<header><div>
+  <div class="brand"><svg width="34" height="36" viewBox="0 0 34 36" aria-hidden="true">
+    <path fill="#165de0" d="M17 1 33 10 17 19 1 10Z"/><path fill="#4086ff" d="m1 14 16 9 16-9v6l-16 9-16-9Z"/>
+    <path fill="#00ac92" d="m1 23 16 9 16-9v4l-16 9-16-9Z"/></svg>Infra Demo <small>ИТМО / Инфраструктура как код</small></div>
+  <span class="pill" id="mode"></span>
+</div></header>
+<main>
+<div class="title">
+  <div><h1>Маршрут запроса</h1><p id="subtitle"></p></div>
+  <div class="controls">
+    <button id="health">Проверить /health</button>
+    <button id="batch">10 запросов</button>
+    <button class="primary" id="send">Отправить запрос →</button>
+  </div>
+</div>
+<div class="grid">
+<section>
+  <div class="panel row"><h2>Схема сервиса</h2>
+    <div class="tabs" id="tabs"><button id="v1">v1</button><button id="v2">v2</button></div>
+    <code id="version"></code>
+  </div>
+  <div class="map">
+    <svg viewBox="0 0 700 310" preserveAspectRatio="none" aria-hidden="true">
+      <path class="track" d="M220 155H297Q310 155 310 142V94Q310 81 323 81H380"/>
+      <path class="track" d="M220 155H297Q310 155 310 168V216Q310 229 323 229H380"/>
+      <circle r="6" fill="#165de0" visibility="hidden"><animateMotion id="move0" path="M220 155H297Q310 155 310 142V94Q310 81 323 81H380" begin="indefinite" dur=".36s"/></circle>
+      <circle r="6" fill="#008671" visibility="hidden"><animateMotion id="move1" path="M220 155H297Q310 155 310 168V216Q310 229 323 229H380" begin="indefinite" dur=".36s"/></circle>
+    </svg>
+    <div class="service">
+      <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#eaf1ff"/><g stroke="#165de0" stroke-width="2.4" fill="none"><path d="M15 24h7q3 0 3-3v-4q0-3 3-3h4M22 24q3 0 3 3v4q0 3 3 3h4"/><circle cx="13" cy="24" r="3"/><circle cx="34" cy="14" r="3"/><circle cx="34" cy="34" r="3"/></g></svg>
+      <strong>infra-demo</strong><code id="route">ClusterIP :80</code>
+    </div>
+    <div class="card"><strong></strong><code></code><small></small></div>
+    <div class="card b"><strong></strong><code></code><small></small></div>
+  </div>
+  <div class="row foot"><span id="users"></span><button id="outage">Сбой пода worker1</button></div>
+</section>
+<aside class="panel">
+  <h2>Распределение запросов</h2>
+  <div><span class="big" id="total">0</span><small>всего · /api/info</small></div>
+  <div class="bar"><span style="background:var(--blue)"></span><span style="background:var(--mint)"></span></div>
+  <div class="legend"><i class="dot"></i><span>cp1</span><b></b></div>
+  <div class="legend"><i class="dot"></i><span>worker1</span><b></b></div>
+  <div class="metrics">
+    <div class="row"><small>Последний узел</small><code id="last">—</code></div>
+    <div class="row"><small>Время работы процесса</small><code id="uptime">—</code></div>
+    <div class="row"><small>Проверка /health</small><code id="status" aria-live="polite">—</code></div>
+  </div>
+</aside>
+</div>
+<section class="log">
+  <div class="row panel"><h2>Журнал запросов</h2><button class="link" id="clear">Сбросить</button></div>
+  <div class="scroll"><table><thead><tr><th>Время</th><th>Запрос</th><th>Узел</th><th>Под</th><th>Задержка</th><th>Ответ</th></tr></thead><tbody></tbody></table></div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const demo = location.protocol === 'file:';
+const cards = [...document.querySelectorAll('.card')];
+const names = ['cp1','worker1'];
+const log = document.querySelector('tbody');
+const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
+let version = 'v2', counts, pods, started, recovery, alternate;
+$('mode').textContent = demo ? 'Симуляция · офлайн' : 'HTTP · данные сервиса';
+$('mode').classList.toggle('live', !demo);
+$('tabs').hidden = $('outage').hidden = !demo;
+$('subtitle').textContent = demo ? 'Учебная модель K3s. Запросы и задержки смоделированы в браузере.' : 'Показаны только ответы, полученные этой вкладкой.';
+
+function draw() {
+  const total = counts[0]+counts[1];
+  $('total').textContent = total;
+  cards.forEach((card,i) => {
+    const share = total ? Math.round(counts[i]*100/total) : 0;
+    document.querySelectorAll('.bar span')[i].style.width = share+'%';
+    const legend = document.querySelectorAll('.legend')[i];
+    legend.querySelector('b').textContent = counts[i]+' · '+share+'%';
+    const data = pods[i];
+    const label = data?.node || names[i];
+    legend.querySelector('span').textContent = label;
+    card.querySelector('strong').textContent = label;
+    const pod = card.querySelector('code');
+    pod.textContent = data?.pod || 'Пока нет ответа';
+    pod.title = pod.textContent;
+    const down = i === 1 && !!recovery;
+    card.classList.toggle('off',down);
+    const scale = i && version==='v2' ? '4 vCPU · 8 ГиБ' : '2 vCPU · 4 ГиБ';
+    card.querySelector('small').textContent = down ? 'Перезапуск пода…' :
+      demo ? 'ru-central1-'+(i?'d':'a')+' · '+scale : data ? 'Версия '+data.version : 'Ожидание данных';
+  });
+}
+
+function reset() {
+  counts=[0,0];
+  alternate=0;
+  log.replaceChildren();
+  cards.forEach(card => card.classList.remove('active'));
+  for(const id of ['last','uptime','status']) $(id).textContent='—';
+  draw();
+}
+
+function setup(v) {
+  version=v;
+  clearTimeout(recovery);
+  recovery=null;
+  $('outage').disabled=false;
+  for(const id of ['v1','v2']) $(id).setAttribute('aria-pressed',String(id===v));
+  started=[Date.now(),Date.now()];
+  pods=names.map((node,i)=>demo ? {node,pod:'infra-demo-'+v+'-'+(i?'b01':'a01')} : null);
+  $('users').textContent=demo ? 'Пользователи: developer, admin'+(v==='v2'?', operator':'') : 'Последний ответ каждого узла · GET /api/info';
+  reset();
+}
+
+function record(path, data, ms, status, ok) {
+  const row=log.insertRow(0);
+  for(const value of [new Date().toLocaleTimeString('ru-RU'),'GET '+path,data?.node||'—',data?.pod||'—',ms+' мс',status]){
+    row.insertCell().textContent=value;
+  }
+  if(!ok) row.lastChild.className='error';
+  if(log.rows.length>12) log.deleteRow(-1);
+}
+
+async function request(path) {
+  const health=path==='/health';
+  const start=performance.now();
+  let status='Нет связи', data, ok=false;
+  try {
+    if(demo) {
+      await sleep(20+Math.random()*65);
+      const i=health || recovery ? 0 : alternate++ % 2;
+      data=health ? {status:'ok'} : {...pods[i],version,uptime:(Date.now()-started[i])/1000};
+      status=200;
+    } else {
+      const result=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(6000)});
+      status=result.status;
+      if(!result.ok) throw Error();
+      data=await result.json();
+    }
+    if(health) {
+      ok=data.status==='ok';
+      $('status').textContent=ok?'200 · ok':'Ошибка';
+    } else {
+      if(!data.node || !data.pod || !Number.isFinite(data.uptime)) throw Error();
+      const i=data.node==='worker1'?1:0;
+      pods[i]=data;
+      counts[i]++;
+      $('last').textContent=data.node;
+      $('uptime').textContent=Math.floor(data.uptime)+' с';
+      if(!demo){
+        $('version').textContent=data.version;
+        $('route').textContent=data.node==='local'?'HTTP :8080':'ClusterIP :80';
+        cards[1].hidden=document.querySelectorAll('.legend')[1].hidden=data.node==='local';
+        document.querySelectorAll('.track')[1].style.visibility=data.node==='local'?'hidden':'visible';
+      }
+      cards.forEach((card,j)=>card.classList.toggle('active',i===j));
+      const motion=$('move'+i);
+      if(!matchMedia('(prefers-reduced-motion: reduce)').matches && motion.beginElement){
+        motion.parentNode.style.visibility='visible';
+        motion.onend=()=>motion.parentNode.style.visibility='hidden';
+        motion.beginElement();
+      }
+      draw();
+      ok=true;
+    }
+  } catch {
+    if(health) $('status').textContent='Ошибка';
+    if(status===200) status='Ошибка данных';
+  }
+  record(path,data,Math.round(performance.now()-start),status,ok);
+  return ok;
+}
+
+async function run(n,health=false) {
+  const buttons=document.querySelectorAll('.controls button,.tabs button,#clear');
+  buttons.forEach(b=>b.disabled=true);
+  try {
+    for(let i=0;i<n;i++){
+      if(i) await sleep(380);
+      if(!await request(health?'/health':'/api/info')) break;
+    }
+  } finally {buttons.forEach(b=>b.disabled=false)}
+}
+
+$('send').onclick=()=>run(1);
+$('batch').onclick=()=>run(10);
+$('health').onclick=()=>run(1,true);
+$('clear').onclick=reset;
+for(const id of ['v1','v2']) $(id).onclick=()=>{setup(id);run(1)};
+$('outage').onclick=()=>{
+  $('outage').disabled=true;
+  recovery=setTimeout(()=>{
+    pods[1].pod='infra-demo-'+version+'-b'+Date.now().toString().slice(-4);
+    started[1]=Date.now();
+    recovery=null;
+    $('outage').disabled=false;
+    draw();
+  },5000);
+  cards[1].classList.remove('active');
+  draw();
+};
+setup(version);
+(async()=>{await run(1,true);await run(demo?2:1)})();
+</script>
+</html>
