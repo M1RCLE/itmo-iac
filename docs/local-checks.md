@@ -8,7 +8,7 @@
 
 Terraform 1.17.3 с провайдером Yandex Cloud 0.270.0 прошёл fmt, init, validate и plan v1 на macOS arm64. В плане шесть новых ресурсов, включая две ВМ по 2 vCPU и 4 ГиБ в зонах ru-central1-a и ru-central1-d. Провайдер установлен из зеркала Яндекса с локальной контрольной суммой для darwin_arm64.
 
-Образ собран на двух ВМ. Проверки v1 приведены в [отчёте](report.md). Облачная проверка v2 ещё не выполнялась.
+Образ собран на двух ВМ. Проверки v1 приведены в [отчёте](report.md). Облачная проверка v2 выполнена позже с ограничением в 2 vCPU на worker1.
 
 ## Локальные проверки v2
 
@@ -17,4 +17,4 @@ Terraform 1.17.3 с провайдером Yandex Cloud 0.270.0 прошёл fmt
 - `ansible-playbook -i ansible/inventory.example.yml ansible/site.yml --syntax-check` и `ansible-playbook -i ansible/inventory.example.yml ansible/check.yml -e @profiles/v2.tfvars.json` прошли локально.
 - В Chrome проверены переключение версий, маршрут запросов при симуляции сбоя и восстановление пода. На ширине 390 пикселей страница помещается в экран.
 
-Для v2 не выполнялись сборка Docker-образа, Terraform apply и проверка на реальных ВМ.
+Результаты последующего развёртывания на ВМ приведены в [отчёте](report.md).
